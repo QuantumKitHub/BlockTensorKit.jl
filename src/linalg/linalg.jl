@@ -31,6 +31,10 @@ end
 # For now, the implementation might not be hyper-optimized, but the assumption is that we
 # are in the limit where multiplying the individual elements is the bottleneck.
 # With that in mind, we simply write the multiplication in terms of sparse tensors.
+#
+# To keep compilation cheap, only this method is specialized on the full tensor types:
+# the nonzero blocks of `A` and `B` are matched on integer keys, and the loop over the block
+# products only depends on the block types, not on the storage or the scalars.
 function LinearAlgebra.mul!(
         C::AbstractBlockTensorMap, A::AbstractBlockTensorMap, B::AbstractBlockTensorMap,
         α::Number, β::Number,
@@ -40,76 +44,96 @@ function LinearAlgebra.mul!(
 
     scale!(C, β)
 
-    sortIA(IA) = CartesianIndex(TT.getindices(IA.I, domainind(A)))
-    keysA = sort!(vec(collect(nonzero_keys(A))); by = sortIA)
-    sortIB(IB) = CartesianIndex(TT.getindices(IB.I, codomainind(B)))
-    keysB = sort!(vec(collect(nonzero_keys(B))); by = sortIB)
+    valsA, linA = _mul_blocklist(A)
+    valsB, linB = _mul_blocklist(B)
+    # number of blocks in the codomain: the open indices of `A`, the contracted indices of `B`
+    nA = prod(TT.getindices(size(A), codomainind(A)); init = 1)
+    nB = prod(TT.getindices(size(B), codomainind(B)); init = 1)
+    keysA = _mul_sortkeys(linA, nA, false)
+    keysB = _mul_sortkeys(linB, nB, true)
+    prods = Vector{NTuple{3, Int}}(undef, _mul_merge!(nothing, keysA, keysB, nA))
+    _mul_merge!(prods, keysA, keysB, nA)
+    _mul_blocks!(_mul_dest(C), valsA, valsB, prods, _blasscalar(α))
+    return C
+end
 
+# nonzero blocks of `t` and their linear indices in `CartesianIndices(size(t))`
+_mul_blocklist(t::BlockTensorMap) = vec(t.data), Base.OneTo(length(t.data))
+function _mul_blocklist(t::SparseBlockTensorMap)
+    L = LinearIndices(size(t))
+    return collect(values(t.data)), Int[L[I] for I in keys(t.data)]
+end
+function _mul_blocklist(t::AbstractBlockTensorMap)
+    keys = vec(collect(nonzero_keys(t)))
+    return map(I -> t[I], keys), LinearIndices(size(t))[keys]
+end
+
+# Split linear indices into (contracted, open, position) keys sorted by the contracted index.
+# The `n` leading dimensions are the open indices of `A` or the contracted indices of `B`.
+function _mul_sortkeys(lin::AbstractVector{Int}, n::Int, contractfirst::Bool)
+    keys = Vector{NTuple{3, Int}}(undef, length(lin))
+    for (i, L) in enumerate(lin)
+        q, r = divrem(L - 1, n)
+        keys[i] = contractfirst ? (r + 1, q + 1, i) : (q + 1, r + 1, i)
+    end
+    return sort!(keys)
+end
+
+# Merge the sorted keys into (position in A, position in B, linear index in C) triples, or
+# only count them if `prods === nothing`.
+function _mul_merge!(prods, keysA::Vector{NTuple{3, Int}}, keysB::Vector{NTuple{3, Int}}, nA::Int)
+    n = 0
     iA = iB = 1
     @inbounds while iA <= length(keysA) && iB <= length(keysB)
-        IA = keysA[iA]
-        IB = keysB[iB]
-        IAc = CartesianIndex(TT.getindices(IA.I, domainind(A)))
-        IBc = CartesianIndex(TT.getindices(IB.I, codomainind(B)))
-        if IAc == IBc
-            Ic = IAc
+        c = keysA[iA][1]
+        cB = keysB[iB][1]
+        if c == cB
             jA = iA
-            while jA < length(keysA)
-                if CartesianIndex(TT.getindices(keysA[jA + 1].I, domainind(A))) == Ic
-                    jA += 1
-                else
-                    break
-                end
+            while jA < length(keysA) && keysA[jA + 1][1] == c
+                jA += 1
             end
             jB = iB
-            while jB < length(keysB)
-                if CartesianIndex(TT.getindices(keysB[jB + 1].I, codomainind(B))) == Ic
-                    jB += 1
-                else
-                    break
-                end
+            while jB < length(keysB) && keysB[jB + 1][1] == c
+                jB += 1
             end
-            rA = iA:jA
-            rB = iB:jB
-            if length(rA) < length(rB)
-                for kB in rB
-                    IB = keysB[kB]
-                    IBo = CartesianIndex(TT.getindices(IB.I, domainind(B)))
-                    vB = B[IB]
-                    for kA in rA
-                        IA = keysA[kA]
-                        IAo = CartesianIndex(TT.getindices(IA.I, codomainind(A)))
-                        IABo = CartesianIndex(IAo, IBo)
-                        IC = CartesianIndex(TT.getindices(IABo.I, allind(C)))
-                        vA = A[IA]
-                        increasemulindex!(C, vA, vB, α, One(), IC)
-                    end
-                end
+            if isnothing(prods)
+                n += (jA - iA + 1) * (jB - iB + 1)
             else
-                for kA in rA
-                    IA = keysA[kA]
-                    IAo = CartesianIndex(TT.getindices(IA.I, codomainind(A)))
-                    vA = A[IA]
-                    for kB in rB
-                        IB = keysB[kB]
-                        IBo = CartesianIndex(TT.getindices(IB.I, domainind(B)))
-                        vB = B[IB]
-                        IABo = CartesianIndex(IAo, IBo)
-                        IC = CartesianIndex(TT.getindices(IABo.I, allind(C)))
-                        increasemulindex!(C, vA, vB, α, One(), IC)
-                    end
+                for kA in iA:jA, kB in iB:jB
+                    _, oA, pA = keysA[kA]
+                    _, oB, pB = keysB[kB]
+                    prods[n += 1] = (pA, pB, oA + nA * (oB - 1))
                 end
             end
             iA = jA + 1
             iB = jB + 1
-        elseif IAc < IBc
+        elseif c < cB
             iA += 1
         else
             iB += 1
         end
     end
+    return n
+end
 
-    return C
+# destination of the block products: the blocks of a dense tensor are all present
+_mul_dest(C::BlockTensorMap) = vec(C.data)
+_mul_dest(C::AbstractBlockTensorMap) = (C, CartesianIndices(size(C)))
+
+@noinline function _mul_blocks!(
+        C, valsA::AbstractVector, valsB::AbstractVector, prods::Vector{NTuple{3, Int}}, α::Number
+    )
+    @inbounds for (iA, iB, iC) in prods
+        _mul_block!(C, iC, valsA[iA], valsB[iB], α)
+    end
+    return nothing
+end
+@inline function _mul_block!(C::Vector, iC::Int, A, B, α::Number)
+    return @inbounds C[iC] = _mul!!(C[iC], A, B, α, One())
+end
+@inline function _mul_block!(dest::Tuple, iC::Int, A, B, α::Number)
+    C, inds = dest
+    return increasemulindex!(C, A, B, α, One(), @inbounds inds[iC])
 end
 
 @inline function increasemulindex!(
@@ -126,6 +150,7 @@ end
 end
 
 _mul!!(::Nothing, A, B, α::Number, β::Number) = scale!!(A * B, α)
+_mul!!(::Nothing, A, B, α::Bool, β::Number) = α ? A * B : scale!!(A * B, α)
 _mul!!(C, A, B, α::Number, β::Number) = add!!(C, A * B, α, β)
 const _TM_CAN_MUL = Union{
     TensorMap, AdjointTensorMap{<:Any, <:Any, <:Any, <:Any, <:TensorMap}, BraidingTensor,
