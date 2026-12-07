@@ -129,6 +129,20 @@ function TO.tensoralloc_contract(
     return _tensoralloc(ttype, structure, keys, istemp, allocator)
 end
 
+# conjugation flags as `@tensor` emits them: the combination is selected by dispatch
+const ConjVal = Union{Val{false}, Val{true}}
+_conjbool(::Val{flag}) where {flag} = flag
+_conjbool(flag::Bool) = flag
+
+function TO.tensorcontract!(
+        C::AbstractBlockTensorMap,
+        A::AbstractTensorMap, pA::Index2Tuple, conjA::ConjVal,
+        B::AbstractTensorMap, pB::Index2Tuple, conjB::ConjVal,
+        pAB::Index2Tuple, α::Number, β::Number, backend, allocator
+    )
+    return _tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
+end
+
 # contract directly into `C` when it is a valid BLAS destination, otherwise go through a
 # temporary holding only the product blocks instead of a copy of all blocks of `C`
 function TO.tensorcontract!(
@@ -137,6 +151,17 @@ function TO.tensorcontract!(
         B::BlockOrAdjoint, pB::Index2Tuple, conjB::Bool,
         pAB::Index2Tuple, α::Number, β::Number, backend, allocator
     )
+    return _sparse_tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
+end
+function TO.tensorcontract!(
+        C::SparseBlockTensorMap,
+        A::BlockOrAdjoint, pA::Index2Tuple, conjA::ConjVal,
+        B::BlockOrAdjoint, pB::Index2Tuple, conjB::ConjVal,
+        pAB::Index2Tuple, α::Number, β::Number, backend, allocator
+    )
+    return _sparse_tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
+end
+function _sparse_tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
     ipAB = TO.oindABinC(pAB, pA, pB)
     if TO.isblasdestination(C, ipAB) || TO.isblasdestination(C, reverse(ipAB))
         for I in contract_keys(A, pA, B, pB, pAB)
@@ -147,14 +172,19 @@ function TO.tensorcontract!(
     N₁ = length(pA[1])
     pAB′ = (ntuple(identity, N₁), ntuple(i -> N₁ + i, length(pB[2])))
     AB = TO.tensoralloc_contract(
-        scalartype(C), A, pA, conjA, B, pB, conjB, pAB′, Val(true), allocator
+        scalartype(C), A, pA, _conjbool(conjA), B, pB, _conjbool(conjB), pAB′, Val(true), allocator
     )
     _tensorcontract!(AB, A, pA, conjA, B, pB, conjB, pAB′, One(), Zero(), backend, allocator)
     TO.tensoradd!(C, AB, pAB, false, α, β, backend, allocator)
     TO.tensorfree!(AB, allocator)
     return C
 end
-function _tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
+function _tensorcontract!(
+        C, A, pA, conjA::ConjVal, B, pB, conjB::ConjVal, pAB, α, β, backend, allocator
+    )
+    return TK._tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
+end
+function _tensorcontract!(C, A, pA, conjA::Bool, B, pB, conjB::Bool, pAB, α, β, backend, allocator)
     return @invoke TO.tensorcontract!(
         C::AbstractTensorMap,
         A::AbstractTensorMap, pA::Index2Tuple, conjA::Bool,
