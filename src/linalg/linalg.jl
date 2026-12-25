@@ -26,16 +26,9 @@ for TA in (:AbstractBlockTensorMap, :(TK.DiagonalTensorMap), :(TK.AdjointTensorM
     end
 end
 
-# This is a generic implementation of `mul!` for BlockTensors that is used to make it easier
-# to work with abstract element types, that might not support in-place operations.
-# For now, the implementation might not be hyper-optimized, but the assumption is that we
-# are in the limit where multiplying the individual elements is the bottleneck.
-# With that in mind, we simply write the multiplication in terms of sparse tensors.
-#
-# To keep compilation cheap, only this method is specialized on the full tensor types.
-# Viewing `A` and `B` as matrices of blocks (rows: codomain, columns: domain), `C = A * B` is a
-# sparse matrix product: `_block_products` pairs the nonzero blocks on integer indices only, and
-# `_mul_blocks!` only depends on the block types, not on the storage of `A` and `B` or the scalars.
+# Treat A and B as matrices of blocks. Pair nonzero entries using only integer
+# indices, then multiply the matching blocks in a separate loop. This lets dense
+# and sparse inputs with the same block types share the multiplication code.
 function LinearAlgebra.mul!(
         C::AbstractBlockTensorMap, A::AbstractBlockTensorMap, B::AbstractBlockTensorMap,
         α::Number, β::Number,
@@ -81,7 +74,8 @@ function _block_products(indsA::AbstractVector{Int}, indsB::AbstractVector{Int},
         a, b = groupA[pA], groupB[pB]
         i = (indsA[a] - 1) % m + 1
         j = (indsB[b] - 1) ÷ k + 1
-        products[n += 1] = (a, b, i + m * (j - 1))
+        n += 1
+        products[n] = (a, b, i + m * (j - 1))
     end
     return products
 end
@@ -107,13 +101,13 @@ end
 
 # Loop over the block products, compiled once per block type. All blocks of a dense `C` are
 # present and are updated in place.
-@noinline function _mul_blocks!(C::BlockTensorMap, blocksA, blocksB, products, α::Number)
+function _mul_blocks!(C::BlockTensorMap, blocksA, blocksB, products, α::Number)
     for (a, b, c) in products
         C.data[c] = _mul!!(C.data[c], blocksA[a], blocksB[b], α, One())
     end
     return C
 end
-@noinline function _mul_blocks!(C::AbstractBlockTensorMap, blocksA, blocksB, products, α::Number)
+function _mul_blocks!(C::AbstractBlockTensorMap, blocksA, blocksB, products, α::Number)
     inds = CartesianIndices(size(C))
     for (a, b, c) in products
         increasemulindex!(C, blocksA[a], blocksB[b], α, One(), inds[c])
