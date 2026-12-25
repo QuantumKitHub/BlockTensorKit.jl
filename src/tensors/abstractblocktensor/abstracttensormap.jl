@@ -39,7 +39,10 @@ mapentries(f, t::AbstractBlockTensorMap) =
     issparse(t) ? Dict(I => f(x) for (I, x) in nonzero_pairs(t)) : map(f, parent(t))
 
 blockcache(x) = x
-blockcache(x::AbstractTensorMap) = (b = TK.blocks(x); b isa TK.BlockIterator ? b : x)
+function blockcache(x::AbstractTensorMap)
+    iter = TK.blocks(x)
+    return iter isa TK.BlockIterator ? iter : x
+end
 getblock(x, c::Sector) = block(x, c)
 getblock(b::TK.BlockIterator, c::Sector) = b[c]
 
@@ -85,11 +88,15 @@ function _block(t::AbstractBlockTensorMap, entries, c::Sector)
     coldims = _blockdims(domain(t), c)
     allblocks = Matrix{_blockeltype(typeof(t))}(undef, length(rowdims), length(coldims))
     for (k, I) in enumerate(eachindex(IndexCartesian(), t))
-        allblocks[k] = if !issparse(t) || haskey(entries, I)
-            getblock(entries[I], c)
+        i, j = Tuple(CartesianIndices(allblocks)[k])
+        rows, cols = rowdims[i], coldims[j]
+        allblocks[k] = if issparse(t) && !haskey(entries, I)
+            zeroblock(eltype(t), rows, cols)
+        elseif iszero(rows) || iszero(cols)
+            # A cached iterator only knows about stored sectors.
+            block(parent(t)[I], c)
         else
-            i, j = Tuple(CartesianIndices(allblocks)[k])
-            zeroblock(eltype(t), rowdims[i], coldims[j])
+            getblock(entries[I], c)
         end
     end
     return mortar(allblocks, rowdims, coldims)
@@ -148,7 +155,10 @@ function TensorKit.foreachblock(f, t::AbstractBlockTensorMap, ts...; scheduler =
     tensors = (t, ts...)
     iters = map(blockcache, tensors)
     foreach(union(blocksectors.(tensors)...)) do c
-        return f(c, map(Base.Fix2(getblock, c), iters))
+        bs = map(tensors, iters) do x, iter
+            return TK.hasblock(x, c) ? getblock(iter, c) : block(x, c)
+        end
+        return f(c, bs)
     end
     return nothing
 end
