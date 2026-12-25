@@ -270,9 +270,10 @@ end
     V = SumSpace(U1Space(0 => 2), U1Space(1 => 3))
     t = rand(ComplexF64, V ← V)
     for x in (t, SparseBlockTensorMap(t))
-        for (c, b) in blocks(x)
-            pieces = BlockTensorKit.BlockArrays.blocks
-            @test size.(pieces(b)) == size.(pieces(block(x, c)))
+        for (c, dims) in ((U1Irrep(0), (2, 0)), (U1Irrep(1), (0, 3)))
+            b = blocks(x)[c]
+            pieces = BlockTensorKit.BlockArrays.blocks(b)
+            @test size.(pieces) == [(m, n) for m in dims, n in dims]
             @test Matrix(b) == Matrix(block(x, c))
         end
     end

@@ -39,7 +39,10 @@ mapentries(f, t::AbstractBlockTensorMap) =
     issparse(t) ? Dict(I => f(x) for (I, x) in nonzero_pairs(t)) : map(f, parent(t))
 
 blockcache(x) = x
-blockcache(x::AbstractTensorMap) = (b = TK.blocks(x); b isa TK.BlockIterator ? b : x)
+function blockcache(x::AbstractTensorMap)
+    iter = TK.blocks(x)
+    return iter isa TK.BlockIterator ? iter : x
+end
 getblock(x, c::Sector) = block(x, c)
 getblock(b::TK.BlockIterator, c::Sector) = b[c]
 
@@ -86,10 +89,11 @@ function _block(t::AbstractBlockTensorMap, entries, c::Sector)
     allblocks = Matrix{_blockeltype(typeof(t))}(undef, length(rowdims), length(coldims))
     for (k, I) in enumerate(eachindex(IndexCartesian(), t))
         i, j = Tuple(CartesianIndices(allblocks)[k])
+        rows, cols = rowdims[i], coldims[j]
         allblocks[k] = if issparse(t) && !haskey(entries, I)
-            zeroblock(eltype(t), rowdims[i], coldims[j])
-        elseif iszero(rowdims[i]) || iszero(coldims[j])
-            # Only the tensor knows the nonempty dimension of a missing sector.
+            zeroblock(eltype(t), rows, cols)
+        elseif iszero(rows) || iszero(cols)
+            # A cached iterator only knows about stored sectors.
             block(parent(t)[I], c)
         else
             getblock(entries[I], c)
