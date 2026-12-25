@@ -85,11 +85,14 @@ function _block(t::AbstractBlockTensorMap, entries, c::Sector)
     coldims = _blockdims(domain(t), c)
     allblocks = Matrix{_blockeltype(typeof(t))}(undef, length(rowdims), length(coldims))
     for (k, I) in enumerate(eachindex(IndexCartesian(), t))
-        allblocks[k] = if !issparse(t) || haskey(entries, I)
-            getblock(entries[I], c)
-        else
-            i, j = Tuple(CartesianIndices(allblocks)[k])
+        i, j = Tuple(CartesianIndices(allblocks)[k])
+        allblocks[k] = if issparse(t) && !haskey(entries, I)
             zeroblock(eltype(t), rowdims[i], coldims[j])
+        elseif iszero(rowdims[i]) || iszero(coldims[j])
+            # Only the tensor knows the nonempty dimension of a missing sector.
+            block(parent(t)[I], c)
+        else
+            getblock(entries[I], c)
         end
     end
     return mortar(allblocks, rowdims, coldims)
@@ -148,7 +151,10 @@ function TensorKit.foreachblock(f, t::AbstractBlockTensorMap, ts...; scheduler =
     tensors = (t, ts...)
     iters = map(blockcache, tensors)
     foreach(union(blocksectors.(tensors)...)) do c
-        return f(c, map(Base.Fix2(getblock, c), iters))
+        bs = map(tensors, iters) do x, iter
+            return TK.hasblock(x, c) ? getblock(iter, c) : block(x, c)
+        end
+        return f(c, bs)
     end
     return nothing
 end

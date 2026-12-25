@@ -265,3 +265,19 @@ end
     @test (@elapsed tb[inds...] = src) < 0.02
     @test nonzero_length(tb) == nnz
 end
+
+@testset "Missing sectors in a direct sum" begin
+    V = SumSpace(U1Space(0 => 2), U1Space(1 => 3))
+    t = rand(ComplexF64, V ← V)
+    for x in (t, SparseBlockTensorMap(t))
+        for (c, b) in blocks(x)
+            pieces = BlockTensorKit.BlockArrays.blocks
+            @test size.(pieces(b)) == size.(pieces(block(x, c)))
+            @test Matrix(b) == Matrix(block(x, c))
+        end
+    end
+    a = rand(ComplexF64, U1Space(0 => 2) ← U1Space(1 => 3))
+    TensorKit.foreachblock(t, a) do c, (_, b)
+        @test size(b) == size(block(a, c))
+    end
+end
