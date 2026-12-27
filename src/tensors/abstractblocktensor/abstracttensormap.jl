@@ -39,9 +39,20 @@ mapentries(f, t::AbstractBlockTensorMap) =
     issparse(t) ? Dict(I => f(x) for (I, x) in nonzero_pairs(t)) : map(f, parent(t))
 
 blockcache(x) = x
-blockcache(x::AbstractTensorMap) = (b = TK.blocks(x); b isa TK.BlockIterator ? b : x)
+blockcache(x::AbstractTensorMap) = (b = TK.blocks(x); b isa TK.AbstractBlockIterator ? b : x)
 getblock(x, c::Sector) = block(x, c)
-getblock(b::TK.BlockIterator, c::Sector) = b[c]
+getblock(b::TK.AbstractBlockIterator, c::Sector) = b[c]
+# a block tensor assembles a block for any sector, of size zero if it has none
+getblock(b::TK.BlockIterator{<:AbstractBlockTensorMap}, c::Sector) = TK.gettokenvalue(b, c)
+# the block of an entry for sector `c`, of size `sz`: a block that the entry lacks has a zero
+# dimension, and is an empty view of the storage of its block iterator
+getblock(x, c::Sector, sz) = block(x, c)
+function getblock(b::TK.AbstractBlockIterator, c::Sector, sz)
+    found, token = TK.gettoken(b, c)
+    return found ? TK.gettokenvalue(b, token) : TK._emptyblock(b, sz)
+end
+# iterators that hold a tensor without storage of their own ask the tensor
+getblock(b::TK.BlockIterator{<:AbstractTensorMap}, c::Sector, sz) = block(b.t, c)
 
 subblockcache(x) = sectortype(x) === Trivial ? x : TK.subblocks(x)
 getsubblock(x, f) = subblock(x, f)
@@ -64,7 +75,8 @@ function Base.iterate(iter::TK.BlockIterator{<:AbstractBlockTensorMap}, state...
     c, newstate = next
     return c => iter[c], newstate
 end
-Base.getindex(iter::TK.BlockIterator{<:AbstractBlockTensorMap}, c::Sector) =
+# the blocks are looked up with the sector as token, from the cached block iterators of the entries
+TK.Dictionaries.gettokenvalue(iter::TK.BlockIterator{<:AbstractBlockTensorMap}, c::Sector) =
     _block(iter.t, last(iter.structure), c)
 
 Base.length(iter::TK.SubblockIterator{<:AbstractBlockTensorMap}) = length(first(iter.structure))
@@ -85,10 +97,10 @@ function _block(t::AbstractBlockTensorMap, entries, c::Sector)
     coldims = _blockdims(domain(t), c)
     allblocks = Matrix{_blockeltype(typeof(t))}(undef, length(rowdims), length(coldims))
     for (k, I) in enumerate(eachindex(IndexCartesian(), t))
+        i, j = Tuple(CartesianIndices(allblocks)[k])
         allblocks[k] = if !issparse(t) || haskey(entries, I)
-            getblock(entries[I], c)
+            getblock(entries[I], c, (rowdims[i], coldims[j]))
         else
-            i, j = Tuple(CartesianIndices(allblocks)[k])
             zeroblock(eltype(t), rowdims[i], coldims[j])
         end
     end
@@ -146,7 +158,8 @@ end
 
 function TensorKit.foreachblock(f, t::AbstractBlockTensorMap, ts...; scheduler = nothing)
     tensors = (t, ts...)
-    iters = map(blockcache, tensors)
+    # plain tensors give their (empty) blocks themselves; block tensors have all sectors
+    iters = map(x -> x isa AbstractBlockTensorMap ? blockcache(x) : x, tensors)
     foreach(union(blocksectors.(tensors)...)) do c
         return f(c, map(Base.Fix2(getblock, c), iters))
     end
