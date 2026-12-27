@@ -76,7 +76,7 @@ function Base.iterate(iter::TK.BlockIterator{<:AbstractBlockTensorMap}, state...
     return c => iter[c], newstate
 end
 # the blocks are looked up with the sector as token, from the cached block iterators of the entries
-TK.Dictionaries.gettokenvalue(iter::TK.BlockIterator{<:AbstractBlockTensorMap}, c::Sector) =
+TK.Dictionaries.gettokenvalue(iter::TK.BlockIterator{<:AbstractBlockTensorMap, <:Tuple}, c::Sector) =
     _block(iter.t, last(iter.structure), c)
 
 Base.length(iter::TK.SubblockIterator{<:AbstractBlockTensorMap}) = length(first(iter.structure))
