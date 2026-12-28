@@ -553,3 +553,54 @@ end
     BlockTensorKit.copy_blocks!(block(tg, c), JLArray(d .* 3))
     @test adapt(Vector{Float64}, tg) ≈ t
 end
+
+@testset "truncate_domain! and truncate_codomain! direct BlockMatrix copy" begin
+    for (V1, V2) in zip(
+            (SumSpace(ℂ^3, ℂ^2), SumSpace(U1Space(0 => 2, 1 => 3), U1Space(0 => 3, -1 => 2))),
+            (SumSpace(ℂ^2, ℂ^2), SumSpace(U1Space(0 => 1, 1 => 2), U1Space(0 => 2, -1 => 1))),
+        )
+        tsrc = randn(Float64, V1 ← V1)
+        tdst_d = randn(Float64, V1 ← V2)
+        tdst_c = randn(Float64, V2 ← V1)
+        inds_d = Dict(
+            c => let n = size(block(tsrc, c), 2), k = size(block(tdst_d, c), 2)
+                k == 1 ? [n] : round.(Int, range(1, n; length = k))
+            end for c in blocksectors(tdst_d)
+        )
+        inds_c = Dict(
+            c => let n = size(block(tsrc, c), 1), k = size(block(tdst_c, c), 1)
+                k == 1 ? [n] : round.(Int, range(1, n; length = k))
+            end for c in blocksectors(tdst_c)
+        )
+        TensorKit.Factorizations.truncate_domain!(tdst_d, tsrc, inds_d)
+        TensorKit.Factorizations.truncate_codomain!(tdst_c, tsrc, inds_c)
+        for c in blocksectors(tdst_d)
+            @test Array(block(tdst_d, c)) == Array(block(tsrc, c))[:, inds_d[c]]
+        end
+        for c in blocksectors(tdst_c)
+            @test Array(block(tdst_c, c)) == Array(block(tsrc, c))[inds_c[c], :]
+        end
+
+        # GPU-backed blocks must fall back to copy_blocks! without scalar indexing
+        tsrc_g = adapt(JLVector{Float64}, tsrc)
+        tdst_dg = adapt(JLVector{Float64}, randn(Float64, V1 ← V2))
+        tdst_cg = adapt(JLVector{Float64}, randn(Float64, V2 ← V1))
+        JLArrays.allowscalar(false)
+        TensorKit.Factorizations.truncate_domain!(tdst_dg, tsrc_g, inds_d)
+        TensorKit.Factorizations.truncate_codomain!(tdst_cg, tsrc_g, inds_c)
+        @test adapt(Vector{Float64}, tdst_dg) ≈ tdst_d
+        @test adapt(Vector{Float64}, tdst_cg) ≈ tdst_c
+
+        # Aliased destination and source blocks (same tensor sharing storage)
+        inds_perm_d = Dict(c => reverse(collect(1:size(block(tsrc, c), 2))) for c in blocksectors(tsrc))
+        inds_perm_c = Dict(c => reverse(collect(1:size(block(tsrc, c), 1))) for c in blocksectors(tsrc))
+        t_alias_d = deepcopy(tsrc)
+        t_alias_c = deepcopy(tsrc)
+        TensorKit.Factorizations.truncate_domain!(t_alias_d, t_alias_d, inds_perm_d)
+        TensorKit.Factorizations.truncate_codomain!(t_alias_c, t_alias_c, inds_perm_c)
+        for c in blocksectors(tsrc)
+            @test Array(block(t_alias_d, c)) == Array(block(tsrc, c))[:, inds_perm_d[c]]
+            @test Array(block(t_alias_c, c)) == Array(block(tsrc, c))[inds_perm_c[c], :]
+        end
+    end
+end
