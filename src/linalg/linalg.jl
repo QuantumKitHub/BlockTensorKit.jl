@@ -35,8 +35,21 @@ function LinearAlgebra.mul!(
         C::AbstractBlockTensorMap, A::AbstractBlockTensorMap, B::AbstractBlockTensorMap,
         α::Number, β::Number,
     )
-    compose(space(A), space(B)) == space(C) ||
-        throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
+    if !issparse(C) && !issparse(A) && !issparse(B) &&
+            length(parent(C)) == 1 && length(parent(A)) == 1 && length(parent(B)) == 1
+        compose(space(A), space(B)) == space(C) ||
+            throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
+        cblk = parent(C)[firstindex(parent(C))]
+        ablk = parent(A)[firstindex(parent(A))]
+        bblk = parent(B)[firstindex(parent(B))]
+        if cblk isa _TM_CAN_MUL && ablk isa _TM_CAN_MUL && bblk isa _TM_CAN_MUL
+            mul!(cblk, ablk, bblk, _blasscalar(α), _blasscalar(β))
+            return C
+        end
+    else
+        compose(space(A), space(B)) == space(C) ||
+            throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
+    end
 
     scale!(C, β)
 

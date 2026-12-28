@@ -284,3 +284,25 @@ end
         end
     end
 end
+
+@testset "1x1 dense BlockTensorMap mul! fast path" begin
+    V1 = SumSpace(ℂ^4)
+    W1 = V1 ← V1
+    for T in (Float64, ComplexF64)
+        A = randn(T, W1)
+        B = randn(T, W1)
+        C = randn(T, W1)
+        Cref = convert(TensorMap, C)
+        Aref = convert(TensorMap, A)
+        Bref = convert(TensorMap, B)
+        for (α, β) in ((1.0, 0.0), (2.5, -0.5), (TensorKit.One(), TensorKit.Zero()), (TensorKit.One(), TensorKit.One()))
+            mul!(C, A, B, α, β)
+            mul!(Cref, Aref, Bref, α isa TensorKit.One ? true : (α isa TensorKit.Zero ? false : α), β isa TensorKit.One ? true : (β isa TensorKit.Zero ? false : β))
+            @test convert(TensorMap, C) ≈ Cref
+        end
+        # NaN safety for β == 0
+        fill!(parent(C)[1], NaN)
+        mul!(C, A, B, 1.0, 0.0)
+        @test convert(TensorMap, C) ≈ Aref * Bref
+    end
+end
