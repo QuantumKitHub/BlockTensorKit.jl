@@ -180,3 +180,23 @@ end
         @test dot(y, x) ≈ inner(tdn, tdn)
     end
 end
+
+@testset "scalar normalization preserves One/Zero and wider precision" begin
+    @test BlockTensorKit._norm_alpha(Float32, One()) === One()
+    @test BlockTensorKit._norm_alpha(Float32, Zero()) === Zero()
+    @test BlockTensorKit._norm_beta(Float32, One()) === One()
+    @test BlockTensorKit._norm_beta(Float32, Zero()) === Zero()
+    @test BlockTensorKit._norm_alpha(Float32, 2) === 2.0f0
+    @test BlockTensorKit._norm_beta(Float32, 2) === 2.0f0
+    @test BlockTensorKit._norm_alpha(Float32, 1.25) === 1.25
+    @test BlockTensorKit._norm_beta(Float32, 1.25) === 1.25
+    @test BlockTensorKit._norm_alpha(Float64, 1.0 + 2.0im) === 1.0 + 2.0im
+
+    V = SumSpace(ℂ^2, ℂ^3)
+    x = rand(Float32, V ← V)
+    y = rand(Float32, V ← V)
+    ref = add(y, x, 1.0f0, 0.0f0)
+    @test add!(deepcopy(y), x, One(), Zero()) ≈ ref
+    @test add!(deepcopy(y), x, One(), One()) ≈ add(y, x, 1.0f0, 1.0f0)
+    @test add!(deepcopy(y), x, 2, 3) ≈ add(y, x, 2.0f0, 3.0f0)
+end

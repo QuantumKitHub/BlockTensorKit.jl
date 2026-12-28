@@ -43,12 +43,27 @@ end
 
 function VI.add!(ty::AbstractBlockTensorMap, tx::AbstractBlockTensorMap, α::Number, β::Number)
     space(ty) == space(tx) || throw(SpaceMismatch("$(space(ty)) ≠ $(space(tx))"))
-    _scale_untouched!(ty, tx, β)
+    TC = scalartype(ty)
+    α′ = _norm_alpha(TC, α)
+    β′ = _norm_beta(TC, β)
+    _scale_untouched!(ty, tx, β′)
     for (I, v) in nonzero_pairs(tx)
-        _addblock!((y, γ) -> add!!(y, v, α, γ), ty, I, β)
+        _addblock!((y, γ) -> add!!(y, v, α′, γ), ty, I, β′)
     end
     return ty
 end
+
+# Normalize scalars to the destination scalartype to limit specialization explosion
+# while preserving VectorInterface `One`/`Zero` singletons and wider scalar types.
+@inline _norm_alpha(::Type{T}, α::One) where {T <: Number} = α
+@inline _norm_alpha(::Type{T}, α::Zero) where {T <: Number} = α
+@inline _norm_alpha(::Type{T}, α::Number) where {T <: Number} =
+    promote_type(T, typeof(α)) === T ? convert(T, α) : α
+
+@inline _norm_beta(::Type{T}, β::One) where {T <: Number} = β
+@inline _norm_beta(::Type{T}, β::Zero) where {T <: Number} = β
+@inline _norm_beta(::Type{T}, β::Number) where {T <: Number} =
+    promote_type(T, typeof(β)) === T ? convert(T, β) : β
 
 # blockwise updates
 # -----------------
@@ -56,7 +71,7 @@ end
         f, t::AbstractBlockTensorMap, I::CartesianIndex, β::Number = One(), allocator = nothing
     )
     t[I] = if haskey(t, I)
-        f(t[I], isone(β) ? One() : β)
+        f(t[I], β isa One ? β : (isone(β) ? One() : β))
     else
         f(newblock(t, I, allocator), Zero())
     end
