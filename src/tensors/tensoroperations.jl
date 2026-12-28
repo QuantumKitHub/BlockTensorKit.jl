@@ -56,6 +56,19 @@ function allocated_blocktype(::Type{TT}, structure, istemp::Val, allocator) wher
     return typeintersect(TT′, TA)
 end
 
+function _free_blocks!(itr, allocator; rethrow_err::Bool = true)
+    first_err = nothing
+    for b in itr
+        try
+            TO.tensorfree!(b, allocator)
+        catch e
+            first_err === nothing && (first_err = e)
+        end
+    end
+    rethrow_err && first_err !== nothing && throw(first_err)
+    return nothing
+end
+
 function TO.tensoralloc(
         ::Type{BT}, structure::TensorMapSumSpace, istemp::Val, allocator = TO.DefaultAllocator()
     ) where {BT <: AbstractBlockTensorMap}
@@ -63,7 +76,20 @@ function TO.tensoralloc(
     C = BlockTensorMap{allocated_blocktype(TT, structure, istemp, allocator)}(
         undef_blocks, structure
     )
-    map!(V -> TO.tensoralloc(TT, V, istemp, allocator), parent(C), eachspace(C))
+    if istemp === Val(true)
+        blocks, spaces, cart, nalloc = parent(C), eachspace(C), CartesianIndices(parent(C)), 0
+        try
+            for i in eachindex(IndexLinear(), blocks)
+                @inbounds blocks[i] = TO.tensoralloc(TT, spaces[cart[i]], istemp, allocator)
+                nalloc = i
+            end
+        catch
+            _free_blocks!(Iterators.reverse(view(vec(blocks), 1:nalloc)), allocator; rethrow_err = false)
+            rethrow()
+        end
+    else
+        map!(V -> TO.tensoralloc(TT, V, istemp, allocator), parent(C), eachspace(C))
+    end
     return C
 end
 
@@ -86,7 +112,12 @@ function _tensoralloc(
         ttype::Type{<:SparseBlockTensorMap}, structure, keys, istemp::Val, allocator
     )
     C = TO.tensoralloc(ttype, structure, istemp, allocator)
-    foreach(I -> haskey(C, I) || (C[I] = newblock(C, I, allocator)), keys)
+    try
+        foreach(I -> haskey(C, I) || (C[I] = newblock(C, I, allocator)), keys)
+    catch
+        istemp === Val(true) && _free_blocks!(nonzero_values(C), allocator; rethrow_err = false)
+        rethrow()
+    end
     return C
 end
 
@@ -149,9 +180,12 @@ function TO.tensorcontract!(
     AB = TO.tensoralloc_contract(
         scalartype(C), A, pA, conjA, B, pB, conjB, pAB′, Val(true), allocator
     )
-    _tensorcontract!(AB, A, pA, conjA, B, pB, conjB, pAB′, One(), Zero(), backend, allocator)
-    TO.tensoradd!(C, AB, pAB, false, α, β, backend, allocator)
-    TO.tensorfree!(AB, allocator)
+    try
+        _tensorcontract!(AB, A, pA, conjA, B, pB, conjB, pAB′, One(), Zero(), backend, allocator)
+        TO.tensoradd!(C, AB, pAB, false, α, β, backend, allocator)
+    finally
+        TO.tensorfree!(AB, allocator)
+    end
     return C
 end
 function _tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
@@ -166,12 +200,10 @@ end
 # tensorfree!
 # -----------
 function TO.tensorfree!(t::BlockTensorMap, allocator = TO.DefaultAllocator())
-    foreach(Base.Fix2(TO.tensorfree!, allocator), parent(t))
-    return nothing
+    return _free_blocks!(Iterators.reverse(parent(t)), allocator)
 end
 function TO.tensorfree!(t::SparseBlockTensorMap, allocator = TO.DefaultAllocator())
-    istemp(t) && foreach(Base.Fix2(TO.tensorfree!, allocator), nonzero_values(t))
-    return nothing
+    return istemp(t) ? _free_blocks!(nonzero_values(t), allocator) : nothing
 end
 
 function TK.trace_permute!(
