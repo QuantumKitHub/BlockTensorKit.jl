@@ -295,3 +295,14 @@ end
     end
     @test blocksectors(V′ ⊗ V′' ← V′) == blocksectors(V ⊗ V' ← V)
 end
+
+@testset "SumSpace compose and == scoping (no piracy)" begin
+    V1 = SumSpace(ℂ^2, ℂ^1)
+    V2 = ℂ^3
+    @test TensorKit.compose(V1 ← V2, V2 ← ℂ^4) == (V1 ← SumSpace(ℂ^4))
+    @test TensorKit.compose(ℂ^4 ← V2, V2 ← V1) == (SumSpace(ℂ^4) ← V1)
+    @test TensorKit.compose(V1 ← V1, V1 ← V1) == (V1 ← V1)
+    @test_throws MethodError TensorKit.compose(1, 2)
+    @test (SumSpace(ℂ^2) == ℂ^2) && (ℂ^2 == SumSpace(ℂ^2))
+    @test (V1 != 1) && (1 != V1)
+end
