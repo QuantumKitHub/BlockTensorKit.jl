@@ -231,12 +231,17 @@ end
 istemp(t::AbstractBlockTensorMap) = false
 istemp(t::SparseBlockTensorMap) = t.istemp
 
+_alloc_block(::Type{TT}, V, istemp::Val, allocator) where {TT} =
+    TO.tensoralloc(TT, V, istemp, allocator)
+_alloc_block(::Type{TT}, V, istemp::Val, allocator) where {TT <: AdjointTensorMap} =
+    adjoint(TO.tensoralloc(TK.parenttype(TT), adjoint(V), istemp, allocator))
+
 function newblock(t::AbstractBlockTensorMap, I::CartesianIndex, allocator = nothing)
     V = eachspace(t)[I]
-    istemp(t) || return TO.tensoralloc(eltype(t), V, Val(false), something(allocator, TO.DefaultAllocator()))
+    istemp(t) || return _alloc_block(eltype(t), V, Val(false), something(allocator, TO.DefaultAllocator()))
     isnothing(allocator) &&
         throw(ArgumentError("cannot add block $I to a temporary without its allocator"))
-    return TO.tensoralloc(eltype(t), V, Val(true), allocator)
+    return _alloc_block(eltype(t), V, Val(true), allocator)
 end
 
 # Show

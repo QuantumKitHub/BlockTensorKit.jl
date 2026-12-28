@@ -1,6 +1,7 @@
 using Test, TestExtras
 using TensorKit
 using BlockTensorKit
+using TensorOperations
 using Random
 using Combinatorics
 using Adapt
@@ -342,4 +343,21 @@ end
     end
     t = randisometry!(spzeros(Vu ⊗ Vu ← Vu))
     @test t' * t ≈ id(domain(t))
+end
+
+@testset "newblock with AdjointTensorMap blocks" begin
+    V1 = SumSpace(ℂ^2, ℂ^1)
+    V2 = SumSpace(ℂ^3, ℂ^2)
+    W = V1 ← V2
+    TT = typeof(rand(ComplexF64, ℂ^3 ← ℂ^2)')
+    t = SparseBlockTensorMap{TT}(undef_blocks, W)
+    I = CartesianIndex(1, 2)
+    b = BlockTensorKit.newblock(t, I)
+    @test b isa TensorKit.AdjointTensorMap
+    @test space(b) == eachspace(t)[I]
+    t_tmp = SparseBlockTensorMap{TT}(undef_blocks, W; istemp = true)
+    @test_throws ArgumentError BlockTensorKit.newblock(t_tmp, I)
+    b_tmp = BlockTensorKit.newblock(t_tmp, I, TensorOperations.DefaultAllocator())
+    @test b_tmp isa TensorKit.AdjointTensorMap
+    @test space(b_tmp) == eachspace(t_tmp)[I]
 end
