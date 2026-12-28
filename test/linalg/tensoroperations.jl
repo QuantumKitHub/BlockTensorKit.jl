@@ -284,3 +284,49 @@ end
         end
     end
 end
+
+struct _FaultAllocErr <: Exception end
+struct _FaultFreeErr <: Exception end
+mutable struct _FaultAlloc
+    allocs::Int; frees::Int; live::IdSet{Any}; fail_alloc::Int; fail_free::Int
+end
+function TensorOperations.tensoralloc(::Type{A}, s, ::Val{true}, al::_FaultAlloc) where {A <: AbstractArray}
+    al.allocs + 1 == al.fail_alloc && throw(_FaultAllocErr())
+    al.allocs += 1
+    x = TensorOperations.tensoralloc(A, s, Val(true), TensorOperations.DefaultAllocator())
+    push!(al.live, x); return x
+end
+TensorOperations.tensorfree!(x::AbstractArray, al::_FaultAlloc) =
+    (delete!(al.live, x); (al.frees += 1) == al.fail_free && throw(_FaultFreeErr()); nothing)
+
+@testset "Rollback on partial tensoralloc and iterative tensorfree!" begin
+    W = SumSpace(ℂ^2, ℂ^1) ← SumSpace(ℂ^2, ℂ^1)
+    BT, SBT, ks = typeof(zeros(Float64, W)), typeof(spzeros(Float64, W)), collect(CartesianIndices((2, 2)))
+    for fn in (al -> TensorOperations.tensoralloc(BT, W, Val(true), al), al -> BlockTensorKit._tensoralloc(SBT, W, ks, Val(true), al))
+        for k in 1:4
+            al = _FaultAlloc(0, 0, IdSet{Any}(), k, 0)
+            @test_throws _FaultAllocErr fn(al)
+            @test isempty(al.live) && al.allocs == al.frees == k - 1
+        end
+        al_mask = _FaultAlloc(0, 0, IdSet{Any}(), 4, 1)
+        @test_throws _FaultAllocErr fn(al_mask)
+        @test isempty(al_mask.live) && al_mask.allocs == al_mask.frees == 3
+        al = _FaultAlloc(0, 0, IdSet{Any}(), 0, 2)
+        @test_throws _FaultFreeErr TensorOperations.tensorfree!(fn(al), al)
+        @test isempty(al.live) && al.frees == 4
+    end
+    V2 = SumSpace(ℂ^2, ℂ^1)
+    W2 = V2 ⊗ V2 ← V2 ⊗ V2
+    A2, B2 = spzeros(Float64, W2), spzeros(Float64, W2)
+    I4 = CartesianIndex(1, 1, 1, 1)
+    A2[I4] = ones(ℂ^2 ⊗ ℂ^2 ← ℂ^2 ⊗ ℂ^2)
+    B2[I4] = ones(ℂ^2 ⊗ ℂ^2 ← ℂ^2 ⊗ ℂ^2)
+    pA, pB, pAB = ((2, 1), (3, 4)), ((1, 2), (3, 4)), ((1, 3), (2, 4))
+    C2 = spzeros(Float64, TensorOperations.tensorcontract_structure(A2, pA, false, B2, pB, false, pAB))
+    al_tc = _FaultAlloc(0, 0, IdSet{Any}(), 2, 0)
+    @test_throws _FaultAllocErr TensorOperations.tensorcontract!(
+        C2, A2, pA, false, B2, pB, false, pAB, 1.0, 0.0,
+        TensorOperations.DefaultBackend(), al_tc,
+    )
+    @test isempty(al_tc.live) && al_tc.allocs == al_tc.frees >= 1
+end
