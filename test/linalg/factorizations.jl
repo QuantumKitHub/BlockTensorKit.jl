@@ -553,3 +553,33 @@ end
     BlockTensorKit.copy_blocks!(block(tg, c), JLArray(d .* 3))
     @test adapt(Vector{Float64}, tg) ≈ t
 end
+
+@testset "similar_dense unwraps Adjoint and Transpose blocks" begin
+    V = SumSpace(ℂ^2, ℂ^2)
+    t = randn(Float64, V ← V)
+    c = first(blocksectors(t))
+    ba = block(t', c)
+    da = BlockTensorKit.similar_dense(ba)
+    @test da isa Matrix{Float64}
+    @test size(da) == size(ba)
+    @test BlockTensorKit.copy_dense!(da, ba) ≈ Array(ba)
+
+    dt = BlockTensorKit.similar_dense(Transpose{Float64, Matrix{Float64}}, (3, 4))
+    @test dt isa Matrix{Float64}
+    @test size(dt) == (3, 4)
+
+    @test BlockTensorKit.MAK.is_left_isometric(block(id(Float64, V)', c))
+    @test !BlockTensorKit.MAK.is_left_isometric(ba)
+
+    JLArrays.allowscalar(false)
+    tg = adapt(JLVector{Float64}, t)
+    bag = block(tg', c)
+    dag = BlockTensorKit.similar_dense(bag)
+    @test dag isa JLMatrix{Float64}
+    @test size(dag) == size(bag)
+    @test Array(BlockTensorKit.copy_dense!(dag, bag)) ≈ Array(ba)
+
+    dtg = BlockTensorKit.similar_dense(Transpose{Float64, JLMatrix{Float64}}, (3, 4))
+    @test dtg isa JLMatrix{Float64}
+    @test size(dtg) == (3, 4)
+end
