@@ -125,8 +125,12 @@ function TO.tensoralloc_contract(
     )
     ttype = TO.tensorcontract_type(TC, A, pA, conjA, B, pB, conjB, pAB)
     structure = TO.tensorcontract_structure(A, pA, conjA, B, pB, conjB, pAB)
-    keys = contract_keys(A, pA, B, pB, pAB)
-    return _tensoralloc(ttype, structure, keys, istemp, allocator)
+    if ttype <: SparseBlockTensorMap
+        keys = contract_keys(A, pA, B, pB, pAB)
+        return _tensoralloc(ttype, structure, keys, istemp, allocator)
+    else
+        return TO.tensoralloc(ttype, structure, istemp, allocator)
+    end
 end
 
 # contract directly into `C` when it is a valid BLAS destination, otherwise go through a
@@ -139,8 +143,10 @@ function TO.tensorcontract!(
     )
     ipAB = TO.oindABinC(pAB, pA, pB)
     if TO.isblasdestination(C, ipAB) || TO.isblasdestination(C, reverse(ipAB))
-        for I in contract_keys(A, pA, B, pB, pAB)
-            haskey(C, I) || (C[I] = zerovector!(newblock(C, I, allocator)))
+        if !iszero(α)
+            for I in contract_keys(A, pA, B, pB, pAB)
+                haskey(C, I) || (C[I] = zerovector!(newblock(C, I, allocator)))
+            end
         end
         return _tensorcontract!(C, A, pA, conjA, B, pB, conjB, pAB, α, β, backend, allocator)
     end
