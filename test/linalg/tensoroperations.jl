@@ -284,3 +284,17 @@ end
         end
     end
 end
+
+@testset "sparse tensorcontract! with β == 0 and α == 0" begin
+    Vs = SumSpace(ntuple(_ -> ℂ^2, 4)...)
+    A = sprand(Float64, Vs ← Vs, 0.5)
+    B = sprand(Float64, Vs ← Vs, 0.5)
+    C = sprand(Float64, Vs ← Vs, 0.5)
+    Cd = convert(TensorMap, C)
+    pA, pB, pAB = ((1,), (2,)), ((1,), (2,)), ((1,), (2,))
+    TensorOperations.tensorcontract!(C, A, pA, false, B, pB, false, pAB, 2.0, 0.0, TensorOperations.DefaultBackend(), TensorOperations.DefaultAllocator())
+    TensorOperations.tensorcontract!(Cd, convert(TensorMap, A), pA, false, convert(TensorMap, B), pB, false, pAB, 2.0, 0.0, TensorOperations.DefaultBackend(), TensorOperations.DefaultAllocator())
+    @test convert(TensorMap, C) ≈ Cd
+    TensorOperations.tensorcontract!(C, A, pA, false, B, pB, false, pAB, 0.0, 0.0, TensorOperations.DefaultBackend(), TensorOperations.DefaultAllocator())
+    @test iszero(norm(C))
+end
