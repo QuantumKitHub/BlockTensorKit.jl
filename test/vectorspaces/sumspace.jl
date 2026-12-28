@@ -295,3 +295,25 @@ end
     end
     @test blocksectors(V′ ⊗ V′' ← V′) == blocksectors(V ⊗ V' ← V)
 end
+
+@testset "Allocation-free SumSpace dim and TensorMapSumSpace/BlockTensorMap dim" begin
+    _dim_allocs(x) = (dim(x); @allocated dim(x))
+    Vs = SumSpace(ℂ^2, ℂ^3, ℂ^1)
+    @test (@constinferred dim(Vs)) == 6
+    @test _dim_allocs(Vs) == 0
+    Vu = SumSpace(Vect[U1Irrep](0 => 2, 1 => 1), Vect[U1Irrep](-1 => 1))
+    @test (@constinferred dim(Vu)) == 4
+    @test _dim_allocs(Vu) == 0
+    Ve = SumSpace{ComplexSpace}()
+    @test (@constinferred dim(Ve)) == 0
+    @test _dim_allocs(Ve) == 0
+    Wtr = Vs ⊗ Vs ← Vs
+    @test (@constinferred dim(Wtr)) == dim(convert(TensorMapSpace, Wtr))
+    @test _dim_allocs(Wtr) == 0
+    t_undef = BlockTensorMap{TensorMap{Float64, ComplexSpace, 2, 1, Vector{Float64}}}(undef_blocks, Wtr)
+    @test (@constinferred dim(t_undef)) == dim(Wtr)
+    @test _dim_allocs(t_undef) == 0
+    Wu = Vu ⊗ Vu' ← Vu
+    @test dim(Wu) == dim(convert(TensorMapSpace, Wu))
+    @test dim(zeros(Float64, Wu)) == dim(Wu)
+end

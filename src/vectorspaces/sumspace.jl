@@ -108,7 +108,13 @@ sumspacetype(::Type{S}) where {S <: ElementarySpace} = SumSpace{S}
 # another `map` call, and nothing that calls it is cached (JuliaLang/julia#64862).
 TensorKit.dims(S::SumSpace) = [dim(V) for V in S.spaces]
 TensorKit.dim(S::SumSpace, n::Int) = dim(S.spaces[n])
-TensorKit.dim(S::SumSpace) = sum(dims(S))
+function TensorKit.dim(S::SumSpace)
+    d = zero(TK.dimscalartype(sectortype(S)))
+    for V in S.spaces
+        d += dim(V)
+    end
+    return d
+end
 
 TensorKit.isdual(S::SumSpace) = S.dual
 TensorKit.dual(S::SumSpace{CartesianSpace}) = SumSpace([dual(V) for V in S.spaces]; dual = false)
@@ -303,6 +309,12 @@ end
 
 # TensorMapSumSpace
 # -----------------
+function TensorKit.dim(W::TensorMapSumSpace{S, N₁, N₂}) where {S, N₁, N₂}
+    sectortype(W) === Trivial && return prod(dims(W); init = 1)
+    cod = convert(ProductSpace{S, N₁}, codomain(W))
+    dom = convert(ProductSpace{S, N₂}, domain(W))
+    return dim(cod ← dom)
+end
 # function TensorKit.fusionblockstructure(
 #     W::TensorMapSumSpace{S,N₁,N₂}, cachestyle::TensorKit.CacheStyle
 # ) where {S,N₁,N₂}

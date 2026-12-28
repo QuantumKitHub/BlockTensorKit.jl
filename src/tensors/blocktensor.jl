@@ -178,6 +178,7 @@ function Base.copyto!(
 end
 
 TK.space(t::BlockTensorMap) = t.space
+TK.dim(t::BlockTensorMap) = dim(space(t))
 VI.scalartype(::Type{<:BlockTensorMap{TT}}) where {TT} = scalartype(TT)
 
 issparse(::BlockTensorMap) = false
