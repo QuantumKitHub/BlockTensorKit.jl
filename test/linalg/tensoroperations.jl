@@ -284,3 +284,51 @@ end
         end
     end
 end
+
+@testset "dense BlockTensorMap mul!" begin
+    for T in (Float64, ComplexF64)
+        V1 = SumSpace(ℂ^4)
+        V2 = SumSpace(ℂ^2, ℂ^3)
+        V0 = ProductSumSpace{ComplexSpace, 0}()
+        Ve = SumSpace{ComplexSpace}()
+        for (WA, WB) in (
+                (V1 ← V1, V1 ← V1),
+                (V2 ← V2, V2 ← V2),
+                (V2 ⊗ V2 ← V2 ⊗ V1, V2 ⊗ V1 ← V1 ⊗ V2),
+                (V2 ← V0, V0 ← V2),
+                (V2 ← Ve, Ve ← V2),
+            )
+            A = randn(T, WA)
+            B = randn(T, WB)
+            C = randn(T, codomain(WA) ← domain(WB))
+            Aref = convert(TensorMap, A)
+            Bref = convert(TensorMap, B)
+            Cref = convert(TensorMap, C)
+            for (α, β) in ((1.0, 0.0), (2.5, -0.5), (TensorKit.One(), TensorKit.Zero()), (TensorKit.One(), TensorKit.One()))
+                mul!(C, A, B, α, β)
+                mul!(
+                    Cref, Aref, Bref,
+                    α isa TensorKit.One ? true : (α isa TensorKit.Zero ? false : α),
+                    β isa TensorKit.One ? true : (β isa TensorKit.Zero ? false : β),
+                )
+                @test convert(TensorMap, C) ≈ Cref
+            end
+            # NaN safety for β == 0
+            isempty(parent(C)) || foreach(b -> fill!(b, NaN), parent(C))
+            mul!(C, A, B, 1.0, 0.0)
+            @test convert(TensorMap, C) ≈ Aref * Bref
+        end
+        # 0←1 * 1←0 -> 0←0 (compare via scalar directly; convert(TensorMap, 0←0) is unrelated)
+        A0 = randn(T, V0 ← V2)
+        B0 = randn(T, V2 ← V0)
+        C0 = randn(T, V0 ← V0)
+        expected = sum(i -> (A0[i] * B0[i])[], eachindex(A0))
+        fill!(only(C0), NaN)
+        mul!(C0, A0, B0, 1.0, 0.0)
+        @test only(C0)[] ≈ expected
+        A = randn(T, V1 ← V1)
+        B = randn(T, V2 ← V2)
+        C = randn(T, V1 ← V2)
+        @test_throws SpaceMismatch mul!(C, A, B, 1.0, 0.0)
+    end
+end

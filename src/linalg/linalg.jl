@@ -112,6 +112,34 @@ function LinearAlgebra.mul!(
     return C
 end
 
+function LinearAlgebra.mul!(
+        C::BlockTensorMap, A::BlockTensorMap, B::BlockTensorMap,
+        α::Number, β::Number,
+    )
+    compose(space(A), space(B)) == space(C) ||
+        throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
+
+    scale!(C, β)
+
+    c, a, b = parent(C), parent(A), parent(B)
+    m = prod(TT.getindices(size(a), codomainind(A)); init = 1)
+    k = prod(TT.getindices(size(a), domainind(A)); init = 1)
+    n = prod(TT.getindices(size(b), domainind(B)); init = 1)
+    @inbounds for l in 1:n
+        cbase = (l - 1) * m
+        bbase = (l - 1) * k
+        for j in 1:k
+            abase = (j - 1) * m
+            bj = b[bbase + j]
+            for i in 1:m
+                c[cbase + i] = _mul!!(c[cbase + i], a[abase + i], bj, α, One())
+            end
+        end
+    end
+
+    return C
+end
+
 @inline function increasemulindex!(
         C::AbstractBlockTensorMap, A::AbstractTensorMap, B::AbstractTensorMap,
         α::Number, β::Number, I,
