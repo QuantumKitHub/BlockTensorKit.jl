@@ -295,3 +295,19 @@ end
     end
     @test blocksectors(V′ ⊗ V′' ← V′) == blocksectors(V ⊗ V' ← V)
 end
+
+@testset "SumSpace and TensorMapSumSpace/BlockTensorMap dim" begin
+    Vs = SumSpace(ℂ^2, ℂ^3, ℂ^1)
+    @test (@constinferred dim(Vs)) == 6
+    Vu = SumSpace(Vect[U1Irrep](0 => 2, 1 => 1), Vect[U1Irrep](-1 => 1))
+    @test (@constinferred dim(Vu)) == 4
+    Ve = SumSpace{ComplexSpace}()
+    @test (@constinferred dim(Ve)) == 0
+    Wtr = Vs ⊗ Vs ← Vs
+    @test (@constinferred dim(Wtr)) == dim(convert(TensorMapSpace, Wtr))
+    t_undef = BlockTensorMap{TensorMap{Float64, ComplexSpace, 2, 1, Vector{Float64}}}(undef_blocks, Wtr)
+    @test (@constinferred dim(t_undef)) == dim(Wtr)
+    Wu = Vu ⊗ Vu' ← Vu
+    @test dim(Wu) == dim(convert(TensorMapSpace, Wu))
+    @test dim(zeros(Float64, Wu)) == dim(Wu)
+end

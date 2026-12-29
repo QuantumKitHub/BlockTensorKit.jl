@@ -108,7 +108,15 @@ sumspacetype(::Type{S}) where {S <: ElementarySpace} = SumSpace{S}
 # another `map` call, and nothing that calls it is cached (JuliaLang/julia#64862).
 TensorKit.dims(S::SumSpace) = [dim(V) for V in S.spaces]
 TensorKit.dim(S::SumSpace, n::Int) = dim(S.spaces[n])
-TensorKit.dim(S::SumSpace) = sum(dims(S))
+# Explicit loop (instead of `sum(dim, ...)`) stays small enough for `map(dim, ::ProductSpace)`
+# to inline into `dims(::ProductSumSpace)` without allocating.
+function TensorKit.dim(S::SumSpace)
+    d = zero(TK.dimscalartype(sectortype(S)))
+    for V in S.spaces
+        d += dim(V)
+    end
+    return d
+end
 
 TensorKit.isdual(S::SumSpace) = S.dual
 TensorKit.dual(S::SumSpace{CartesianSpace}) = SumSpace([dual(V) for V in S.spaces]; dual = false)
