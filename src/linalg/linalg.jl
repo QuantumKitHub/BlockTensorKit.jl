@@ -35,21 +35,8 @@ function LinearAlgebra.mul!(
         C::AbstractBlockTensorMap, A::AbstractBlockTensorMap, B::AbstractBlockTensorMap,
         α::Number, β::Number,
     )
-    if !issparse(C) && !issparse(A) && !issparse(B) &&
-            length(parent(C)) == 1 && length(parent(A)) == 1 && length(parent(B)) == 1
-        compose(space(A), space(B)) == space(C) ||
-            throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
-        cblk = parent(C)[firstindex(parent(C))]
-        ablk = parent(A)[firstindex(parent(A))]
-        bblk = parent(B)[firstindex(parent(B))]
-        if cblk isa _TM_CAN_MUL && ablk isa _TM_CAN_MUL && bblk isa _TM_CAN_MUL
-            mul!(cblk, ablk, bblk, _blasscalar(α), _blasscalar(β))
-            return C
-        end
-    else
-        compose(space(A), space(B)) == space(C) ||
-            throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
-    end
+    compose(space(A), space(B)) == space(C) ||
+        throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
 
     scale!(C, β)
 
@@ -119,6 +106,34 @@ function LinearAlgebra.mul!(
             iA += 1
         else
             iB += 1
+        end
+    end
+
+    return C
+end
+
+function LinearAlgebra.mul!(
+        C::BlockTensorMap, A::BlockTensorMap, B::BlockTensorMap,
+        α::Number, β::Number,
+    )
+    compose(space(A), space(B)) == space(C) ||
+        throw(SpaceMismatch(lazy"$(space(C)) ≠ $(space(A)) * $(space(B))"))
+
+    scale!(C, β)
+
+    c, a, b = parent(C), parent(A), parent(B)
+    m = prod(TT.getindices(size(a), codomainind(A)); init = 1)
+    k = prod(TT.getindices(size(a), domainind(A)); init = 1)
+    n = prod(TT.getindices(size(b), domainind(B)); init = 1)
+    @inbounds for l in 1:n
+        cbase = (l - 1) * m
+        bbase = (l - 1) * k
+        for j in 1:k
+            abase = (j - 1) * m
+            bj = b[bbase + j]
+            for i in 1:m
+                c[cbase + i] = _mul!!(c[cbase + i], a[abase + i], bj, α, One())
+            end
         end
     end
 
