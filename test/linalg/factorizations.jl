@@ -552,4 +552,58 @@ end
     BlockTensorKit.copy_blocks!(block(t, c), d .* 3)
     BlockTensorKit.copy_blocks!(block(tg, c), JLArray(d .* 3))
     @test adapt(Vector{Float64}, tg) ≈ t
+
+    Vu1 = SumSpace(U1Space(-1 => 2, 0 => 3, 1 => 2), U1Space(0 => 2, 1 => 1))
+    Vu2 = SumSpace(U1Space(-1 => 1, 0 => 2), U1Space(0 => 1, 1 => 2, 2 => 1))
+    Vu1_flat = U1Space(-1 => 2, 0 => 5, 1 => 3)
+    for T in (Float64, ComplexF64)
+        Du = DiagonalTensorMap(randn(T, reduceddim(Vu1)), Vu1)
+        Du_dense = DiagonalTensorMap(copy(Du.data), Vu1_flat)
+        for tl in (randn(T, Vu1 ← Vu2), sprand(T, Vu1 ← Vu2, 0.5), randn(T, Vu2 ← Vu1)')
+            tl0 = TensorMap(tl)
+            res = lmul!(Du, tl)
+            @test res === tl
+            @test TensorMap(res) ≈ Du_dense * tl0
+        end
+        for tr in (randn(T, Vu2 ← Vu1), sprand(T, Vu2 ← Vu1, 0.5), randn(T, Vu1 ← Vu2)')
+            tr0 = TensorMap(tr)
+            res = rmul!(tr, Du)
+            @test res === tr
+            @test TensorMap(res) ≈ tr0 * Du_dense
+        end
+
+        for ts in (randn(T, Vu1 ← Vu2), sprand(T, Vu1 ← Vu2, 0.7))
+            sv = svd_vals(ts)
+            sv_ref = svd_vals(TensorMap(ts))
+            @test all(s -> sv[s] ≈ sv_ref[s], blocksectors(ts))
+        end
+        A = randn(T, Vu1 ← Vu1)
+        H = A' * A
+        ev = eigh_vals(H)
+        ev_ref = eigh_vals(TensorMap(H))
+        @test all(s -> sort(ev[s]) ≈ sort(ev_ref[s]), blocksectors(H))
+        gv = eig_vals(A)
+        gv_ref = eig_vals(TensorMap(A))
+        @test all(
+            s -> sort(gv[s]; by = x -> (real(x), imag(x))) ≈
+                sort(gv_ref[s]; by = x -> (real(x), imag(x))),
+            blocksectors(A),
+        )
+    end
+    Du_r = DiagonalTensorMap(randn(Float64, reduceddim(Vu1)), Vu1)
+    Du_r_dense = DiagonalTensorMap(copy(Du_r.data), Vu1_flat)
+    tc = randn(ComplexF64, Vu1 ← Vu2)
+    tc0 = TensorMap(tc)
+    @test TensorMap(lmul!(Du_r, tc)) ≈ Du_r_dense * tc0
+    tcr = randn(ComplexF64, Vu2 ← Vu1)
+    tcr0 = TensorMap(tcr)
+    @test TensorMap(rmul!(tcr, Du_r)) ≈ tcr0 * Du_r_dense
+
+    Du_j = adapt(JLVector{Float64}, Du_r)
+    tl_j = adapt(JLVector{Float64}, randn(Float64, Vu1 ← Vu2))
+    tl_j_ref = lmul!(Du_r, adapt(Vector{Float64}, tl_j))
+    @test adapt(Vector{Float64}, lmul!(Du_j, tl_j)) ≈ tl_j_ref
+    tr_j = adapt(JLVector{Float64}, randn(Float64, Vu2 ← Vu1))
+    tr_j_ref = rmul!(adapt(Vector{Float64}, tr_j), Du_r)
+    @test adapt(Vector{Float64}, rmul!(tr_j, Du_j)) ≈ tr_j_ref
 end
