@@ -232,20 +232,40 @@ end
 
 function LinearAlgebra.lmul!(D::DiagonalTensorMap, t::AbstractBlockTensorMap)
     domain(D) == codomain(t) || throw(SpaceMismatch())
-    TensorKit.foreachblock(t, D) do c, (tblock, Dblock)
-        tblock′ = lmul!(Dblock, copy_dense!(similar_dense(tblock), tblock))
-        tblock === tblock′ || copy_blocks!(tblock, tblock′)
-        return tblock
+    TensorKit.foreachblock(t, D) do _, (tblock, Dblock)
+        rowaxis = axes(tblock, 1)
+        d = Dblock.diag
+        for bi in blockaxes(tblock, 1)
+            s = rowaxis[bi]
+            isempty(s) && continue
+            Dbi = Diagonal(view(d, Int(first(s)):Int(last(s))))
+            for bj in blockaxes(tblock, 2)
+                a = view(tblock, bi, bj)
+                isempty(a) && continue
+                lmul!(Dbi, a)
+            end
+        end
+        return nothing
     end
     return t
 end
 
 function LinearAlgebra.rmul!(t::AbstractBlockTensorMap, D::DiagonalTensorMap)
     codomain(D) == domain(t) || throw(SpaceMismatch())
-    TensorKit.foreachblock(t, D) do c, (tblock, Dblock)
-        tblock′ = rmul!(copy_dense!(similar_dense(tblock), tblock), Dblock)
-        tblock === tblock′ || copy_blocks!(tblock, tblock′)
-        return tblock
+    TensorKit.foreachblock(t, D) do _, (tblock, Dblock)
+        colaxis = axes(tblock, 2)
+        d = Dblock.diag
+        for bj in blockaxes(tblock, 2)
+            s = colaxis[bj]
+            isempty(s) && continue
+            Dbj = Diagonal(view(d, Int(first(s)):Int(last(s))))
+            for bi in blockaxes(tblock, 1)
+                a = view(tblock, bi, bj)
+                isempty(a) && continue
+                rmul!(a, Dbj)
+            end
+        end
+        return nothing
     end
     return t
 end

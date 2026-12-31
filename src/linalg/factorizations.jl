@@ -39,13 +39,24 @@ end
 # Handle these separately because single output instead of tuple
 for f! in (
         :qr_null!, :lq_null!,
-        :svd_vals!, :eig_vals!, :eigh_vals!,
         :project_hermitian!, :project_antihermitian!, :project_isometric!,
     )
     @eval function MAK.$f!(t::AbstractBlockTensorMap, N, alg::AbstractAlgorithm)
         TensorKit.foreachblock(t, N) do _, (tblock, Nblock)
             Nblock′ = MAK.$f!(copy_dense!(similar_dense(tblock), tblock), alg)
             # deal with the case where the output is not the same as the input
+            Nblock === Nblock′ || copy_blocks!(Nblock, Nblock′)
+            return nothing
+        end
+        return N
+    end
+end
+
+# Write eigenvalues / singular values directly into the preallocated SectorVector block
+for f! in (:svd_vals!, :eig_vals!, :eigh_vals!)
+    @eval function MAK.$f!(t::AbstractBlockTensorMap, N, alg::AbstractAlgorithm)
+        TensorKit.foreachblock(t, N) do _, (tblock, Nblock)
+            Nblock′ = MAK.$f!(copy_dense!(similar_dense(tblock), tblock), Nblock, alg)
             Nblock === Nblock′ || copy_blocks!(Nblock, Nblock′)
             return nothing
         end
